@@ -11,6 +11,7 @@ from ph_model.generate_dataset import generate_series_dataset, series_to_windows
 from ph_model.train_model import MODEL_PATH, evaluate_on_series, train_and_save
 from sync_client import BackendClient
 from tests.test_edge_sync_and_local_actions import FakeRedis, FlaskClientSession
+from virtual_device import VirtualDevice
 
 
 def _iso(base: datetime, sec: int) -> str:
@@ -172,3 +173,68 @@ def test_forecaster_failure_never_breaks_edge_monitoring():
     assert body["forecast"] is None
     assert body["localPumps"]["1"] is True
     assert runtime.sync_once()[0] == "success"
+
+
+def test_virtual_device_ph_drop_and_rise_trigger_preventive_before_breach():
+    base = datetime(2026, 11, 30, 15, 0, 0, tzinfo=timezone.utc)
+
+    # Caída progresiva desde 7.20 cada 5s (paso -0.015)
+    fc_drop = PhForecaster(artifact_path=MODEL_PATH, min_buckets=6)
+    dev_drop = VirtualDevice("YAKU-EDGE-001", pond_id=1, ph=7.2, noise=0.0, scenario="ph_drop")
+    drop_hits = []
+    for step in range(40):
+        payload = dev_drop.next_payload()
+        res = fc_drop.process_reading(1, "YAKU-EDGE-001", _iso(base, step * 5), payload["ph"])
+        if res is not None and res["preventive"]:
+            drop_hits.append(res)
+            break
+    assert drop_hits, "ph_drop debería emitir preventivo antes de cruzar 6.5"
+    assert drop_hits[0]["limitType"] == "MIN"
+    assert drop_hits[0]["observedPh"] >= 6.5
+
+    # Subida progresiva desde 7.20 cada 5s (paso +0.015)
+    fc_rise = PhForecaster(artifact_path=MODEL_PATH, min_buckets=6)
+    dev_rise = VirtualDevice("YAKU-EDGE-002", pond_id=2, ph=7.2, noise=0.0, scenario="ph_rise")
+    rise_hits = []
+    for step in range(55):
+        payload = dev_rise.next_payload()
+        res = fc_rise.process_reading(2, "YAKU-EDGE-002", _iso(base, step * 5), payload["ph"])
+        if res is not None and res["preventive"]:
+            rise_hits.append(res)
+            break
+    assert rise_hits, "ph_rise debería emitir preventivo antes de cruzar 8.0"
+    assert rise_hits[0]["limitType"] == "MAX"
+    assert rise_hits[0]["observedPh"] <= 8.0
+
+
+def test_care_update_clears_stale_forecast_in_status():
+    mock_app = create_mock_app()
+    mock_app.config["TESTING"] = True
+    mock_tc = mock_app.test_client()
+
+    runtime = EdgeRuntime(
+        redis_client=FakeRedis(),
+        backend_client=BackendClient(
+            api_base_url="http://mock",
+            api_ingest_url="http://mock/api/v1/telemetry/manual-ingest",
+            farm_id="1",
+            farm_token="dev-farm-token-1234",
+            session=FlaskClientSession(mock_tc),
+        ),
+        forecaster=PhForecaster(artifact_path=MODEL_PATH, min_buckets=6),
+    )
+    edge_tc = create_app(runtime).test_client()
+    assert runtime.poll_config_once() is True
+
+    base = datetime(2026, 11, 30, 15, 0, 0, tzinfo=timezone.utc)
+    for idx, ph in enumerate([7.35, 7.28, 7.20, 7.12, 7.03, 6.94, 6.85]):
+        edge_tc.post(
+            "/ingest",
+            json={"deviceId": "YAKU-EDGE-001", "pondId": 1, "ph": ph, "temperature": 14.0, "turbidity": 3.0, "measuredAt": _iso(base, idx * 15)},
+        )
+
+    assert "1" in edge_tc.get("/status").get_json()["forecasts"]
+
+    mock_tc.put("/mock/config", json={"farmId": 1, "pondId": 1, "lastCareAt": "2026-11-30T15:02:00Z"})
+    assert runtime.poll_config_once() is True
+    assert "1" not in edge_tc.get("/status").get_json()["forecasts"]

@@ -30,6 +30,7 @@ load_dotenv()
 REDIS_KEY_CONFIG = "edge:config"
 REDIS_KEY_EXECUTED_CMDS = "edge:executed_commands"
 REDIS_KEY_ACK_QUEUE = "edge:ack_queue"
+SUPPORTED_COMMANDS = frozenset({"PUMP1_ON", "PUMP1_OFF", "PUMP2_ON", "PUMP2_OFF"})
 
 
 def _derive_base_url(api_url: str, explicit_base: str) -> str:
@@ -111,6 +112,9 @@ class EdgeRuntime:
         try:
             resp = self.backend.get_config()
             if resp.status_code == 200:
+                with self._lock:
+                    self.auth_paused = False
+                    self.auth_error = None
                 cfg = resp.json()
                 self.redis.set(REDIS_KEY_CONFIG, json.dumps(cfg))
                 for pond in cfg.get("ponds", []) or []:
@@ -138,6 +142,8 @@ class EdgeRuntime:
 
     def _on_care_updated(self, pond_id: int, last_care_at: str | None) -> None:
         print(f"[CARE] Reiniciando ventana de estanque {pond_id} (lastCareAt={last_care_at})")
+        with self._lock:
+            self.forecasts.pop(str(pond_id), None)
         if self.forecaster is not None and hasattr(self.forecaster, "reset_pond"):
             self.forecaster.reset_pond(pond_id)
 
@@ -157,6 +163,9 @@ class EdgeRuntime:
                         self.auth_error = f"HTTP {resp.status_code} consultando órdenes"
                 return 0
 
+            with self._lock:
+                self.auth_paused = False
+                self.auth_error = None
             data = resp.json()
             now = parse_iso_utc(utc_now_iso())
             for cmd in data.get("commands", []) or []:
@@ -219,8 +228,13 @@ class EdgeRuntime:
 
             self.redis.sadd(REDIS_KEY_EXECUTED_CMDS, cmd_id)
             executed_at = utc_now_iso()
-            cmds.append({"commandId": cmd_id, "command": cmd.get("command"), "source": "remote"})
-            self._send_or_queue_ack(cmd_id, "EXECUTED", executed_at)
+            cmd_name = str(cmd.get("command") or "").strip().upper()
+            if cmd_name in SUPPORTED_COMMANDS:
+                cmds.append({"commandId": cmd_id, "command": cmd_name, "source": "remote"})
+                self._send_or_queue_ack(cmd_id, "EXECUTED", executed_at)
+            else:
+                print(f"[CMD] Comando no soportado '{cmd_name}' ({cmd_id}); confirmando FAILED")
+                self._send_or_queue_ack(cmd_id, "FAILED", executed_at)
         return cmds
 
     def _send_or_queue_ack(self, command_id: str, status: str, executed_at: str) -> None:
@@ -338,6 +352,9 @@ class EdgeRuntime:
                 if forecast_result is not None:
                     with self._lock:
                         self.forecasts[str(pond_id)] = forecast_result
+                else:
+                    with self._lock:
+                        self.forecasts.pop(str(pond_id), None)
             except Exception as exc:
                 print(f"[FORECAST] Error aislado en modelo de pH: {exc}")
 
