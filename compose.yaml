@@ -69,10 +69,16 @@ services:
 
   virtual-device:
     build: .
-    command: ["python", "arduino.py"]
+    command: ["python", "virtual_device.py"]
+    ports:
+      - "${PANEL_PORT:-5001}:5001"
     environment:
+      PANEL_PORT: "5001"
       EDGE_URL: "http://edge-processor:5000/ingest"
+      MOCK_BACKEND_URL: "${MOCK_BACKEND_URL:-http://edge-mock-backend:8080}"
+      FARM_ID: "${FARM_ID:-1}"
       DEVICE_ID: "${DEVICE_ID:-YAKU-EDGE-001}"
+      SECONDARY_DEVICE_ID: "${SECONDARY_DEVICE_ID:-YAKU-EDGE-002}"
     depends_on:
       edge-processor:
         condition: service_started
