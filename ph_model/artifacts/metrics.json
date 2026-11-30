@@ -1,0 +1,32 @@
+{
+  "modelVersion": "ph-lr-1",
+  "datasetNote": "Evaluado sobre series sintéticas no vistas (validación de campo pendiente).",
+  "testWindows": 1800,
+  "maeModel": {
+    "+1min": 0.0197,
+    "+3min": 0.0523,
+    "+5min": 0.1332
+  },
+  "maePersistence": {
+    "+1min": 0.1147,
+    "+3min": 0.3423,
+    "+5min": 0.559
+  },
+  "rmseModel": {
+    "+1min": 0.0272,
+    "+3min": 0.0859,
+    "+5min": 0.1963
+  },
+  "rmsePersistence": {
+    "+1min": 0.1399,
+    "+3min": 0.4202,
+    "+5min": 0.6856
+  },
+  "stableWindowsChecked": 540,
+  "falseAlarms": 0,
+  "falseAlarmRate": 0.0,
+  "deteriorationSeriesWithLead": 36,
+  "meanLeadMinutes": 4.32,
+  "medianLeadMinutes": 4.0,
+  "trainWindows": 4200
+}
