@@ -2,7 +2,7 @@ import pytest
 
 from water_quality import compute_ica, quality_of
 
-LECTURA_OPTIMA = {"ph": 7.0, "temperature": 14.0, "turbidity": 5.0, "oxygen": 8.0}
+LECTURA_OPTIMA = {"ph": 7.0, "temperature": 14.0, "turbidity": 5.0}
 
 
 def test_todo_dentro_del_rango_da_100():
@@ -16,8 +16,8 @@ def test_limites_del_rango_cuentan_como_optimos():
 
 def test_ph_muy_alto_baja_el_ica():
     lectura = {**LECTURA_OPTIMA, "ph": 12.0}
-    # pH fuera por 4.0 con ancho 1.5 -> q = 0; el resto pesa 0.7
-    assert compute_ica(lectura) == 70.0
+    # pH fuera por 4.0 con ancho 1.5 -> q = 0; el resto pesa 0.60 (0.35 + 0.25)
+    assert compute_ica(lectura) == 60.0
 
 
 def test_fuera_del_rango_pierde_puntaje_proporcional():
@@ -30,13 +30,18 @@ def test_puntaje_nunca_baja_de_cero():
 
 
 def test_renormaliza_cuando_falta_un_parametro():
-    # Sin oxígeno, los pesos restantes se reparten y el resultado sigue en 100
-    lectura = {"ph": 7.0, "temperature": 14.0, "turbidity": 5.0}
+    # Sin turbidez, los pesos de pH y temperatura se reparten y el resultado sigue en 100
+    lectura = {"ph": 7.0, "temperature": 14.0}
+    assert compute_ica(lectura) == 100.0
+
+
+def test_oxigeno_no_forma_parte_del_ica_y_se_ignora():
+    lectura = {**LECTURA_OPTIMA, "oxygen": 0.0}
     assert compute_ica(lectura) == 100.0
 
 
 def test_valores_no_numericos_se_ignoran():
-    lectura = {**LECTURA_OPTIMA, "oxygen": "sin dato", "turbidity": None}
+    lectura = {**LECTURA_OPTIMA, "turbidity": None}
     assert compute_ica(lectura) == 100.0
 
 
