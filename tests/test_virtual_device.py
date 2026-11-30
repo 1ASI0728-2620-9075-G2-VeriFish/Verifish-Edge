@@ -62,6 +62,8 @@ def test_process_legacy_and_json_edge_responses():
     dev.process_edge_response(200, "CFG:18.0,25.0,PUMP1_ON\n")
     assert dev.pumps[1] is True
 
+    # Activa bomba 1 por local_threshold y luego la apaga al volver al rango,
+    # pero mantiene bomba 2 encendida por orden remota.
     dev.process_edge_response(
         200,
         "",
@@ -69,12 +71,34 @@ def test_process_legacy_and_json_edge_responses():
             "status": "ok",
             "ica": 88.5,
             "commands": [{"command": "PUMP2_ON", "source": "remote"}],
-            "localPumps": {"1": False},
+            "localPumps": {"1": True, "2": False},
         },
     )
     assert dev.last_ica == 88.5
+    assert dev.pumps[1] is True
+    assert dev.pumps[2] is True
+
+    # Siguientes lecturas con localPumps False apagan bomba 1 (local_threshold),
+    # pero preservan bomba 2 (remote) y no spamean el log de comandos.
+    log_before = len(dev.command_log)
+    dev.process_edge_response(200, "", json_body={"status": "ok", "ica": 98.0, "commands": [], "localPumps": {"1": False, "2": False}})
     assert dev.pumps[1] is False
     assert dev.pumps[2] is True
+    assert dev.pump_sources[2] == "remote"
+
+    log_after_first = len(dev.command_log)
+    dev.process_edge_response(200, "", json_body={"status": "ok", "ica": 98.0, "commands": [], "localPumps": {"1": False, "2": False}})
+    assert len(dev.command_log) == log_after_first
+    assert log_after_first == log_before + 1
+
+
+def test_set_offline_false_restores_offline_scenario_to_stable():
+    dev = VirtualDevice("YAKU-EDGE-001", pond_id=1, scenario="offline")
+    mgr = VirtualDeviceManager(edge_url="http://127.0.0.1:9/ingest", devices=[dev])
+    mgr.offline = True
+    mgr.set_offline(False)
+    assert mgr.offline is False
+    assert dev.scenario == "stable"
 
 
 def test_panel_api_endpoints_manage_two_devices_and_send(monkeypatch):
@@ -110,6 +134,8 @@ def test_panel_api_endpoints_manage_two_devices_and_send(monkeypatch):
     page = client.get("/")
     assert page.status_code == 200
     assert b"YakuControl Edge" in page.data
+    assert b"auth-pill" in page.data
+    assert b"authPaused" in page.data
 
     state = client.get("/api/state").get_json()
     assert len(state["devices"]) == 2

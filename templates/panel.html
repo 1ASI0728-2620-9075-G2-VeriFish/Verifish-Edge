@@ -144,6 +144,7 @@
     <div class="row">
       <span class="pill" id="edge-pill">Edge: verificando</span>
       <span class="pill" id="queue-pill">Cola Redis: -</span>
+      <span class="pill danger" id="auth-pill" style="display:none;">Error de credenciales</span>
       <button id="offline-btn" onclick="toggleOffline()">Simular sin internet: OFF</button>
     </div>
   </header>
@@ -327,6 +328,13 @@
       document.getElementById("edge-resp").textContent = `${dev.lastEdgeStatus ?? "-"} · ${dev.lastEdgeMessage || ""}`;
 
       const es = latestState.edge && latestState.edge.edgeStatus;
+      const authPill = document.getElementById("auth-pill");
+      if (es && es.authPaused) {
+        authPill.textContent = es.authError || "Error de credenciales (401/403): revisa FARM_ID y FARM_TOKEN";
+        authPill.style.display = "inline-flex";
+      } else {
+        authPill.style.display = "none";
+      }
       let minPh = 6.5, maxPh = 8.0;
       if (es) {
         const br = es.lastBackendResponse || {};

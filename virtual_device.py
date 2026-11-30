@@ -77,12 +77,12 @@ class VirtualDevice:
             scenario = self.scenario
 
             if scenario == "ph_drop":
-                self.ph = round(max(5.5, self.ph - 0.045), 3)
+                self.ph = round(max(5.5, self.ph - 0.015), 3)
                 ph_val = round(self._noisy(self.ph, 0.5), 2)
                 temp_val = round(self._noisy(self.temperature, 2.0), 2)
                 turb_val = round(max(0.0, self._noisy(self.turbidity, 4.0)), 2)
             elif scenario == "ph_rise":
-                self.ph = round(min(9.2, self.ph + 0.045), 3)
+                self.ph = round(min(9.2, self.ph + 0.015), 3)
                 ph_val = round(self._noisy(self.ph, 0.5), 2)
                 temp_val = round(self._noisy(self.temperature, 2.0), 2)
                 turb_val = round(max(0.0, self._noisy(self.turbidity, 4.0)), 2)
@@ -132,31 +132,36 @@ class VirtualDevice:
             )
             return payload
 
-    def apply_command(self, command: str, source: str = "edge") -> bool:
+    def apply_command(self, command: str, source: str = "edge", log_if_unchanged: bool = True) -> bool:
         """Ejecuta comandos PUMP1_ON/OFF y PUMP2_ON/OFF sobre las bombas simuladas."""
         cmd = (command or "").strip().upper()
         with self._lock:
             changed = False
+            recognized = False
             if cmd == "PUMP1_ON":
+                recognized = True
+                changed = self.pumps[1] is not True
                 self.pumps[1] = True
                 self.pump_sources[1] = source
-                changed = True
             elif cmd == "PUMP1_OFF":
+                recognized = True
+                changed = self.pumps[1] is not False
                 self.pumps[1] = False
                 self.pump_sources[1] = source
-                changed = True
             elif cmd == "PUMP2_ON":
+                recognized = True
+                changed = self.pumps[2] is not True
                 self.pumps[2] = True
                 self.pump_sources[2] = source
-                changed = True
             elif cmd == "PUMP2_OFF":
+                recognized = True
+                changed = self.pumps[2] is not False
                 self.pumps[2] = False
                 self.pump_sources[2] = source
-                changed = True
 
-            if cmd:
-                self.command_log.append({"at": utc_now_iso(), "command": cmd, "source": source, "applied": changed})
-            return changed
+            if cmd and (log_if_unchanged or changed):
+                self.command_log.append({"at": utc_now_iso(), "command": cmd, "source": source, "applied": recognized})
+            return recognized
 
     def process_edge_response(self, status_code: int, text: str, json_body: dict[str, Any] | None = None) -> None:
         """Procesa respuesta JSON moderna o legacy CFG:maxTemp,maxTurb[,CMD] del Edge."""
@@ -168,18 +173,36 @@ class VirtualDevice:
             with self._lock:
                 self.last_ica = json_body.get("ica")
                 self.last_edge_message = json_body.get("message") or json_body.get("status") or f"HTTP {status_code}"
+
+            commanded_pumps: set[int] = set()
             for cmd_item in json_body.get("commands", []) or []:
                 if isinstance(cmd_item, dict):
-                    self.apply_command(str(cmd_item.get("command", "")), source=str(cmd_item.get("source", "remote")))
+                    raw_cmd = str(cmd_item.get("command", ""))
+                    src = str(cmd_item.get("source", "remote"))
                 elif isinstance(cmd_item, str):
-                    self.apply_command(cmd_item, source="remote")
+                    raw_cmd = cmd_item
+                    src = "remote"
+                else:
+                    continue
+                upper_cmd = raw_cmd.strip().upper()
+                if upper_cmd.startswith("PUMP1_"):
+                    commanded_pumps.add(1)
+                elif upper_cmd.startswith("PUMP2_"):
+                    commanded_pumps.add(2)
+                self.apply_command(raw_cmd, source=src)
 
             local_pumps = json_body.get("localPumps")
             if isinstance(local_pumps, dict):
                 for pump_key, active in local_pumps.items():
-                    if str(pump_key) in ("1", "2"):
-                        cmd = f"PUMP{pump_key}_{'ON' if active else 'OFF'}"
-                        self.apply_command(cmd, source="local_threshold")
+                    if str(pump_key) not in ("1", "2"):
+                        continue
+                    num = int(pump_key)
+                    if num in commanded_pumps:
+                        continue
+                    if active:
+                        self.apply_command(f"PUMP{num}_ON", source="local_threshold", log_if_unchanged=False)
+                    elif self.pump_sources.get(num) == "local_threshold":
+                        self.apply_command(f"PUMP{num}_OFF", source="local_threshold", log_if_unchanged=False)
             return
 
         stripped = (text or "").strip()
@@ -286,6 +309,11 @@ class VirtualDeviceManager:
 
     def set_offline(self, offline: bool) -> dict[str, Any]:
         self.offline = bool(offline)
+        if not self.offline:
+            with self._lock:
+                for dev in self.devices.values():
+                    if dev.scenario == "offline":
+                        dev.scenario = "stable"
         try:
             resp = requests.post(
                 f"{self.edge_base_url}/debug/offline",

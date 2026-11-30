@@ -237,3 +237,33 @@ def test_commands_polling_skips_expired_deduplicates_and_acks(env):
     state = mock_tc.get("/mock/state").get_json()
     c_valid = next(c for c in state["commands"] if c["commandId"] == "c-valid")
     assert c_valid["status"] == "EXECUTED"
+
+
+def test_unknown_command_is_acked_as_failed_and_not_forwarded(env):
+    runtime, edge_tc, mock_tc = env
+
+    mock_tc.post("/mock/commands", json={"farmId": 1, "deviceId": "YAKU-EDGE-001", "command": "INVALID_CMD", "commandId": "c-bad"})
+    assert runtime.poll_commands_once() == 1
+
+    resp = edge_tc.post("/ingest", json={"deviceId": "YAKU-EDGE-001", "ph": 7.2, "temperature": 14.0, "turbidity": 3.0})
+    assert resp.get_json()["commands"] == []
+
+    state = mock_tc.get("/mock/state").get_json()
+    c_bad = next(c for c in state["commands"] if c["commandId"] == "c-bad")
+    assert c_bad["status"] == "FAILED"
+    assert runtime.poll_commands_once() == 0
+
+
+def test_auth_paused_clears_when_config_or_commands_succeed(env):
+    runtime, _, _ = env
+    runtime.auth_paused = True
+    runtime.auth_error = "HTTP 401"
+    assert runtime.poll_config_once() is True
+    assert runtime.auth_paused is False
+    assert runtime.auth_error is None
+
+    runtime.auth_paused = True
+    runtime.auth_error = "HTTP 403"
+    assert runtime.poll_commands_once() == 0
+    assert runtime.auth_paused is False
+    assert runtime.auth_error is None
