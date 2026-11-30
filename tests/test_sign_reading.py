@@ -1,10 +1,11 @@
 import json
 import shutil
 import subprocess
+import time
 
 import pytest
 
-from signing import sign
+from signing import build_get_payload, sign, sign_get, verify_get, verify_post
 
 TOKEN = "farm-token-de-prueba"
 BODY = json.dumps(
@@ -52,3 +53,36 @@ def test_json_compacto_es_el_que_se_firma():
     con_espacios = json.dumps(json.loads(BODY))
     assert " " in con_espacios
     assert sign(con_espacios, TOKEN) != sign(BODY, TOKEN)
+
+
+def test_build_and_verify_get_signature():
+    now = 1764500000
+    path = "/api/v1/edge/config"
+    assert build_get_payload(path, now) == "GET\n/api/v1/edge/config\n1764500000"
+    sig = sign_get(path, now, TOKEN)
+    ok, reason = verify_get(path, str(now), sig, TOKEN, now=now + 100)
+    assert ok is True
+    assert reason == "ok"
+
+
+def test_verify_get_rejects_expired_timestamp():
+    now = 1764500000
+    path = "/api/v1/edge/commands"
+    sig = sign_get(path, now - 301, TOKEN)
+    ok, reason = verify_get(path, str(now - 301), sig, TOKEN, now=now)
+    assert ok is False
+    assert "Expired" in reason
+
+
+def test_verify_get_rejects_tampered_signature():
+    now = int(time.time())
+    sig = sign_get("/api/v1/edge/config", now, TOKEN)
+    ok, reason = verify_get("/api/v1/edge/commands", str(now), sig, TOKEN, now=now)
+    assert ok is False
+    assert "Invalid" in reason
+
+
+def test_verify_post_checks_exact_body():
+    sig = sign(BODY, TOKEN)
+    assert verify_post(BODY, sig, TOKEN) is True
+    assert verify_post(BODY + " ", sig, TOKEN) is False

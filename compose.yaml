@@ -1,18 +1,82 @@
 services:
   edge-mosquitto:
-    image: eclipse-mosquitto:latest
+    image: eclipse-mosquitto:2
     ports:
       - "1883:1883"
       - "9001:9001"
     volumes:
-      - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    restart: unless-stopped
+
   edge-redis:
-    image: redis:alpine
+    image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  edge-mock-backend:
+    build: .
+    command: ["python", "mock_backend.py"]
+    ports:
+      - "${MOCK_BACKEND_PORT:-8080}:8080"
+    environment:
+      MOCK_BACKEND_PORT: "8080"
+      FARM_ID: "${FARM_ID:-1}"
+      FARM_TOKEN: "${FARM_TOKEN:-dev-farm-token-1234}"
+      DEVICE_ID: "${DEVICE_ID:-YAKU-EDGE-001}"
+      SECONDARY_DEVICE_ID: "${SECONDARY_DEVICE_ID:-YAKU-EDGE-002}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  edge-processor:
+    build: .
+    command: ["python", "edge_processor.py"]
+    ports:
+      - "${EDGE_PORT:-5000}:5000"
+    environment:
+      MQTT_BROKER: "edge-mosquitto"
+      MQTT_PORT: "1883"
+      MQTT_TOPIC: "${MQTT_TOPIC:-yaku/telemetria/pond/#}"
+      REDIS_HOST: "edge-redis"
+      REDIS_PORT: "6379"
+      REDIS_QUEUE: "${REDIS_QUEUE:-telemetry_queue}"
+      API_BASE_URL: "${API_BASE_URL:-http://edge-mock-backend:8080}"
+      API_URL: "${API_URL:-http://edge-mock-backend:8080/api/v1/telemetry/manual-ingest}"
+      FARM_ID: "${FARM_ID:-1}"
+      FARM_TOKEN: "${FARM_TOKEN:-dev-farm-token-1234}"
+      POLL_CONFIG_INTERVAL: "${POLL_CONFIG_INTERVAL:-15}"
+      POLL_COMMANDS_INTERVAL: "${POLL_COMMANDS_INTERVAL:-5}"
+    depends_on:
+      edge-mosquitto:
+        condition: service_started
+      edge-redis:
+        condition: service_healthy
+      edge-mock-backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  virtual-device:
+    build: .
+    command: ["python", "arduino.py"]
+    environment:
+      EDGE_URL: "http://edge-processor:5000/ingest"
+      DEVICE_ID: "${DEVICE_ID:-YAKU-EDGE-001}"
+    depends_on:
+      edge-processor:
+        condition: service_started
+    restart: unless-stopped
 
 volumes:
   redis_data:
