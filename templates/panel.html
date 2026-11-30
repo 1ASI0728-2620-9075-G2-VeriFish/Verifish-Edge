@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>YakuControl Edge · Panel de Dispositivo Virtual</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-alt: #263449;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.15rem; margin: 0; }
+    .sub { color: var(--muted); font-size: 0.85rem; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+    }
+    .pill.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.4); }
+    .pill.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.4); }
+    .pill.danger { color: var(--danger); border-color: rgba(239, 68, 68, 0.4); }
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 0.98rem;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+    input[type="number"], input[type="text"], select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.92rem;
+    }
+    .field { margin-bottom: 12px; }
+    .scenarios {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+      gap: 8px;
+      margin-top: 8px;
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active { background: #0284c7; border-color: var(--accent); color: #fff; }
+    button.primary { background: #0ea5e9; border-color: #38bdf8; color: #082f49; }
+    button.success { background: #16a34a; border-color: #22c55e; color: #fff; }
+    button.danger { background: #dc2626; border-color: #ef4444; color: #fff; }
+    .kv {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px 12px;
+      font-size: 0.88rem;
+    }
+    .kv dt { color: var(--muted); }
+    .kv dd { margin: 0; font-weight: 600; text-align: right; }
+    .pump-box {
+      flex: 1;
+      min-width: 120px;
+      padding: 10px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .pump-on { border-color: var(--ok); background: rgba(34, 197, 94, 0.12); }
+    svg { width: 100%; height: 150px; background: var(--bg); border-radius: 8px; border: 1px solid var(--border); }
+    pre {
+      margin: 0;
+      padding: 10px;
+      background: var(--bg);
+      border-radius: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      overflow-x: auto;
+      max-height: 150px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>YakuControl Edge · Dispositivo Virtual (Granja {{ farm_id }})</h1>
+      <div class="sub" id="edge-target">Conectando con Edge...</div>
+    </div>
+    <div class="row">
+      <span class="pill" id="edge-pill">Edge: verificando</span>
+      <span class="pill" id="queue-pill">Cola Redis: -</span>
+      <button id="offline-btn" onclick="toggleOffline()">Simular sin internet: OFF</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Dispositivo y Sensores</h2>
+      <div class="field">
+        <label for="device-select">Dispositivo activo</label>
+        <div class="row">
+          <select id="device-select" style="flex:1" onchange="onSelectDevice()"></select>
+          <button onclick="addDevicePrompt()">+ Nuevo</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field" style="flex:1">
+          <label for="ph-input">pH (6.5–8.0)</label>
+          <input id="ph-input" type="number" step="0.05" min="4" max="11" />
+        </div>
+        <div class="field" style="flex:1">
+          <label for="temp-input">Temp °C (10–18)</label>
+          <input id="temp-input" type="number" step="0.2" min="0" max="40" />
+        </div>
+        <div class="field" style="flex:1">
+          <label for="turb-input">Turbidez NTU (0–25)</label>
+          <input id="turb-input" type="number" step="0.5" min="0" max="100" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field" style="flex:1">
+          <label for="noise-input">Ruido (±)</label>
+          <input id="noise-input" type="number" step="0.01" min="0" max="2" />
+        </div>
+        <div class="field" style="flex:1">
+          <label for="interval-input">Intervalo (s)</label>
+          <input id="interval-input" type="number" step="1" min="1" max="60" />
+        </div>
+      </div>
+
+      <div class="row" style="margin-bottom: 12px;">
+        <button class="primary" onclick="saveControls()">Aplicar valores</button>
+        <button onclick="sendNow()">Enviar ahora</button>
+        <button id="pause-btn" onclick="togglePause()">Pausar</button>
+        <button class="success" onclick="triggerMaintenance(false)">Mantenimiento (agua)</button>
+        <button onclick="triggerMaintenance(true)">Mantenimiento + Mock</button>
+      </div>
+
+      <label>Escenarios rápidos</label>
+      <div class="scenarios" id="scenarios-grid"></div>
+    </section>
+
+    <section class="card">
+      <h2>Actuadores y Último Envío</h2>
+      <div class="row" style="margin-bottom: 12px;">
+        <div class="pump-box" id="pump1-box">
+          <div class="sub">Bomba 1 (Aireador)</div>
+          <strong id="pump1-state">APAGADA</strong>
+          <div class="sub" id="pump1-src">idle</div>
+        </div>
+        <div class="pump-box" id="pump2-box">
+          <div class="sub">Bomba 2 (Recirculación)</div>
+          <strong id="pump2-state">APAGADA</strong>
+          <div class="sub" id="pump2-src">idle</div>
+        </div>
+      </div>
+
+      <dl class="kv" style="margin-bottom: 12px;">
+        <dt>ICA calculado</dt><dd id="ica-val">-</dd>
+        <dt>Último envío al Edge</dt><dd id="edge-resp">-</dd>
+        <dt>Última respuesta Backend</dt><dd id="backend-resp">-</dd>
+        <dt>Lecturas descartadas (4xx)</dt><dd id="discarded-val">0</dd>
+      </dl>
+
+      <label>Curva reciente de pH (líneas punteadas = límites)</label>
+      <svg id="ph-chart" viewBox="0 0 360 150"></svg>
+    </section>
+
+    <section class="card">
+      <h2>Configuración Vigente y Pronóstico IA</h2>
+      <dl class="kv" style="margin-bottom: 12px;">
+        <dt>Versión config</dt><dd id="cfg-ver">-</dd>
+        <dt>Umbrales pH</dt><dd id="cfg-ph">-</dd>
+        <dt>Umbrales Temp / Turb</dt><dd id="cfg-tt">-</dd>
+        <dt>Último mantenimiento (lastCareAt)</dt><dd id="cfg-care">-</dd>
+      </dl>
+
+      <h2>Último Pronóstico de pH</h2>
+      <dl class="kv" style="margin-bottom: 12px;">
+        <dt>Estado</dt><dd id="fc-status">Sin datos suficientes</dd>
+        <dt>pH observado / predicho</dt><dd id="fc-ph">-</dd>
+        <dt>Cruce estimado (targetAt)</dt><dd id="fc-target">-</dd>
+        <dt>Modelo</dt><dd id="fc-model">-</dd>
+      </dl>
+
+      <label>Últimos comandos</label>
+      <pre id="cmd-log">Sin comandos aún</pre>
+    </section>
+  </main>
+
+  <script>
+    const SCENARIO_LABELS = {
+      stable: "Estable",
+      ph_drop: "Caída pH",
+      ph_rise: "Subida pH",
+      isolated_spike: "Pico aislado",
+      out_of_range: "Fuera de rango",
+      missing_sensor: "Sensor ausente",
+      offline: "Sin internet"
+    };
+
+    let selectedId = null;
+    let latestState = null;
+
+    function activeDevice() {
+      if (!latestState || !latestState.devices.length) return null;
+      return latestState.devices.find(d => d.deviceId === selectedId) || latestState.devices[0];
+    }
+
+    async function fetchState(syncInputs = false) {
+      const resp = await fetch("/api/state");
+      latestState = await resp.json();
+      if (!selectedId && latestState.devices.length) {
+        selectedId = latestState.devices[0].deviceId;
+      }
+      render(syncInputs);
+    }
+
+    function render(syncInputs) {
+      const sel = document.getElementById("device-select");
+      const currentOptions = Array.from(sel.options).map(o => o.value).join(",");
+      const nextOptions = latestState.devices.map(d => d.deviceId).join(",");
+      if (currentOptions !== nextOptions) {
+        sel.innerHTML = latestState.devices
+          .map(d => `<option value="${d.deviceId}">${d.deviceId} (Estanque ${d.pondId})</option>`)
+          .join("");
+      }
+      if (selectedId) sel.value = selectedId;
+
+      document.getElementById("edge-target").textContent = `Edge destino: ${latestState.edgeUrl}`;
+      const edgeOk = latestState.edge && latestState.edge.edgeReachable;
+      const edgePill = document.getElementById("edge-pill");
+      edgePill.textContent = edgeOk ? "Edge: conectado" : "Edge: sin conexión";
+      edgePill.className = "pill " + (edgeOk ? "ok" : "danger");
+
+      const qCount = latestState.edge && latestState.edge.queueCount;
+      document.getElementById("queue-pill").textContent = `Cola Redis: ${qCount === null || qCount === undefined ? "-" : qCount}`;
+
+      const offBtn = document.getElementById("offline-btn");
+      offBtn.textContent = `Simular sin internet: ${latestState.offline ? "ON" : "OFF"}`;
+      offBtn.className = latestState.offline ? "danger" : "";
+
+      const dev = activeDevice();
+      if (!dev) return;
+
+      if (syncInputs || document.activeElement.tagName !== "INPUT") {
+        document.getElementById("ph-input").value = dev.ph;
+        document.getElementById("temp-input").value = dev.temperature;
+        document.getElementById("turb-input").value = dev.turbidity;
+        document.getElementById("noise-input").value = dev.noise;
+        document.getElementById("interval-input").value = dev.intervalSeconds;
+      }
+
+      document.getElementById("pause-btn").textContent = dev.paused ? "Reanudar" : "Pausar";
+
+      const grid = document.getElementById("scenarios-grid");
+      grid.innerHTML = (latestState.scenarios || []).map(sc =>
+        `<button class="${dev.scenario === sc ? "active" : ""}" onclick="setScenario('${sc}')">${SCENARIO_LABELS[sc] || sc}</button>`
+      ).join("");
+
+      [1, 2].forEach(n => {
+        const on = !!(dev.pumps && dev.pumps[String(n)]);
+        const box = document.getElementById(`pump${n}-box`);
+        box.className = "pump-box" + (on ? " pump-on" : "");
+        document.getElementById(`pump${n}-state`).textContent = on ? "ENCENDIDA" : "APAGADA";
+        document.getElementById(`pump${n}-src`).textContent = (dev.pumpSources && dev.pumpSources[String(n)]) || "idle";
+      });
+
+      document.getElementById("ica-val").textContent = dev.lastIca !== null && dev.lastIca !== undefined ? dev.lastIca : "-";
+      document.getElementById("edge-resp").textContent = `${dev.lastEdgeStatus ?? "-"} · ${dev.lastEdgeMessage || ""}`;
+
+      const es = latestState.edge && latestState.edge.edgeStatus;
+      let minPh = 6.5, maxPh = 8.0;
+      if (es) {
+        const br = es.lastBackendResponse || {};
+        document.getElementById("backend-resp").textContent = br.statusCode ? `HTTP ${br.statusCode} · ${br.message || ""}` : "-";
+        document.getElementById("discarded-val").textContent = es.discardedCount ?? 0;
+
+        const cfg = es.config || {};
+        document.getElementById("cfg-ver").textContent = cfg.configVersion || "local";
+        const pond = (cfg.ponds || []).find(p => p.pondId === dev.pondId) || (cfg.ponds || [])[0];
+        if (pond && pond.thresholds) {
+          minPh = pond.thresholds.minPh ?? 6.5;
+          maxPh = pond.thresholds.maxPh ?? 8.0;
+          document.getElementById("cfg-ph").textContent = `${minPh} – ${maxPh}`;
+          document.getElementById("cfg-tt").textContent = `${pond.thresholds.minTemperature}–${pond.thresholds.maxTemperature} °C / ≤ ${pond.thresholds.maxTurbidity} NTU`;
+          document.getElementById("cfg-care").textContent = pond.lastCareAt || "Ninguno";
+        }
+
+        const fc = (es.forecasts || {})[String(dev.pondId)];
+        if (fc) {
+          document.getElementById("fc-status").textContent = fc.preventive ? `PREVENTIVO (${fc.limitType})` : "Sin cruce previsto";
+          document.getElementById("fc-ph").textContent = `${fc.observedPh} → ${fc.predictedPh}`;
+          document.getElementById("fc-target").textContent = fc.targetAt || "-";
+          document.getElementById("fc-model").textContent = fc.modelVersion || "-";
+        } else {
+          document.getElementById("fc-status").textContent = "Sin datos suficientes";
+          document.getElementById("fc-ph").textContent = "-";
+          document.getElementById("fc-target").textContent = "-";
+          document.getElementById("fc-model").textContent = "-";
+        }
+      }
+
+      document.getElementById("cmd-log").textContent = (dev.commandLog || []).length
+        ? dev.commandLog.slice().reverse().map(c => `[${c.at}] ${c.command} (${c.source})`).join("\n")
+        : "Sin comandos aún";
+
+      renderChart(dev.history || [], minPh, maxPh);
+    }
+
+    function renderChart(history, minPh, maxPh) {
+      const svg = document.getElementById("ph-chart");
+      const pts = history.map(h => h.ph).filter(v => typeof v === "number");
+      if (!pts.length) {
+        svg.innerHTML = `<text x="180" y="78" fill="#94a3b8" text-anchor="middle" font-size="12">Esperando lecturas...</text>`;
+        return;
+      }
+      const lo = Math.min(5.5, minPh - 0.5, ...pts);
+      const hi = Math.max(9.0, maxPh + 0.5, ...pts);
+      const yOf = v => 135 - ((v - lo) / (hi - lo || 1)) * 120;
+      const xStep = pts.length > 1 ? 330 / (pts.length - 1) : 0;
+      const poly = pts.map((v, i) => `${15 + i * xStep},${yOf(v).toFixed(1)}`).join(" ");
+      svg.innerHTML = `
+        <line x1="15" y1="${yOf(minPh)}" x2="345" y2="${yOf(minPh)}" stroke="#f59e0b" stroke-dasharray="4 4" stroke-width="1"/>
+        <line x1="15" y1="${yOf(maxPh)}" x2="345" y2="${yOf(maxPh)}" stroke="#f59e0b" stroke-dasharray="4 4" stroke-width="1"/>
+        <polyline fill="none" stroke="#38bdf8" stroke-width="2.2" points="${poly}" />
+        <text x="18" y="${yOf(maxPh) - 3}" fill="#f59e0b" font-size="10">max ${maxPh}</text>
+        <text x="18" y="${yOf(minPh) + 11}" fill="#f59e0b" font-size="10">min ${minPh}</text>
+      `;
+    }
+
+    function onSelectDevice() {
+      selectedId = document.getElementById("device-select").value;
+      render(true);
+    }
+
+    async function updateDevice(payload) {
+      const dev = activeDevice();
+      if (!dev) return;
+      await fetch(`/api/devices/${encodeURIComponent(dev.deviceId)}/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      await fetchState(true);
+    }
+
+    function saveControls() {
+      updateDevice({
+        ph: parseFloat(document.getElementById("ph-input").value),
+        temperature: parseFloat(document.getElementById("temp-input").value),
+        turbidity: parseFloat(document.getElementById("turb-input").value),
+        noise: parseFloat(document.getElementById("noise-input").value),
+        intervalSeconds: parseFloat(document.getElementById("interval-input").value)
+      });
+    }
+
+    function setScenario(sc) { updateDevice({ scenario: sc }); }
+
+    function togglePause() {
+      const dev = activeDevice();
+      if (dev) updateDevice({ paused: !dev.paused });
+    }
+
+    async function sendNow() {
+      const dev = activeDevice();
+      if (!dev) return;
+      await fetch(`/api/devices/${encodeURIComponent(dev.deviceId)}/send`, { method: "POST" });
+      await fetchState(false);
+    }
+
+    async function triggerMaintenance(notifyMock) {
+      const dev = activeDevice();
+      if (!dev) return;
+      await fetch(`/api/devices/${encodeURIComponent(dev.deviceId)}/maintenance`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notifyMock })
+      });
+      await fetchState(true);
+    }
+
+    async function toggleOffline() {
+      await fetch("/api/offline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ offline: !latestState.offline })
+      });
+      await fetchState(false);
+    }
+
+    async function addDevicePrompt() {
+      const deviceId = prompt("Código del nuevo dispositivo (ej. YAKU-EDGE-003):");
+      if (!deviceId) return;
+      const pondId = parseInt(prompt("ID de estanque:", "1") || "1", 10);
+      await fetch("/api/devices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId, pondId })
+      });
+      selectedId = deviceId.trim();
+      await fetchState(true);
+    }
+
+    fetchState(true);
+    setInterval(() => fetchState(false), 2000);
+  </script>
+</body>
+</html>
