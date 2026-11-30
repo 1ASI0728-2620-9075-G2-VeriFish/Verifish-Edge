@@ -1,68 +1,26 @@
 # Yaku Edge — Stack Técnico y Guía de Ejecución
 
 ## 1. Información General del Proyecto
-- **Tipo de Proyecto**: Nodo de Borde IoT (Edge Gateway) para recolección, encolado offline y sincronización de telemetría acuícola hacia la nube.
-- **Lenguaje**: Python 3.10+.
-- **Framework Core**: Flask (para puente HTTP/ingesta directa y visualización de cola).
+- **Tipo de Proyecto**: Nodo de Borde IoT (Edge Gateway) para simulación virtual, filtrado de falsos positivos, cálculo del ICA, reacción local autónoma, cola resiliente en Redis, sincronización firmada HMAC con el backend y pronóstico preventivo de pH.
+- **Lenguaje**: Python 3.9+ (3.11 en imagen Docker).
+- **Frameworks / Librerías**: Flask, paho-mqtt, redis, requests, numpy, scikit-learn, joblib, pytest.
 
 ---
 
-## 2. Dependencias y Decisiones Arquitectónicas Clave
+## 2. Componentes Principales
 
-| Componente | Librería / Tecnología | Versión | Propósito / Decisión |
-|---|---|---|---|
-| **API Web & Endpoints** | `Flask` | >= 3.0.0 | Provee endpoints `/ingest` (puente HTTP a MQTT) y `/queue` (inspección del estado de la cola en tiempo real). |
-| **Cliente MQTT** | `paho-mqtt` | 1.6.1 | Suscripción a tópicos de telemetría (`yaku/telemetria/pond/#`), thresholds y comandos de actuadores. |
-| **Buffer / Cola Resiliente** | `redis` (Redis Python Client) | 5.0.1 | Almacena telemetría en memoria (`telemetry_queue`) ante caídas de conexión a Internet (soporte offline-first / Store and Forward). |
-| **Sincronizador Cloud** | `requests` | 2.31.0 | Worker en hilo secundario (daemon) que extrae datos de Redis (RPOP) y los despacha al backend REST con reintentos automáticos si falla la red. |
-| **Variables de Entorno** | `python-dotenv` | >= 1.0.0 | Carga automática de configuraciones desde el archivo `.env`. |
-| **Infraestructura Local** | Docker Compose (`compose.yaml`) | - | Levanta broker Mosquitto (puerto 1883) y Redis (puerto 6379) localmente. |
-
----
-
-## 3. Servicios Externos e Infraestructura
-
-1. **Eclipse Mosquitto MQTT Broker**: Broker MQTT local para comunicación con microcontroladores (Arduino, ESP32, Raspberry Pi).
-2. **Redis In-Memory Data Store**: Cola FIFO local para tolerancia a fallos de conectividad.
-3. **Yaku Backend API**: Endpoint de ingesta (`/api/v1/telemetry/manual-ingest`) donde se sincronizan los paquetes de datos normalizados.
+| Archivo / Módulo | Propósito |
+|---|---|
+| `edge_processor.py` | `EdgeRuntime` + API Flask (`/ingest`, `/queue`, `/status`, `/debug/offline`, `/health`) y workers de sincronización, configuración (15 s) y órdenes (5 s). |
+| `sync_client.py` | Cliente HTTP firmado HMAC-SHA256 (`POST` y `GET` con `X-Timestamp`) para el contrato Edge ↔ Backend v1 y clasificación de códigos HTTP (`2xx`, `400/404/422`, `401/403`, `5xx`/red). |
+| `false_positive_filter.py` | Filtro de mediana móvil (ventana de 3 lecturas) por dispositivo y parámetro antes del ICA y reacción local. |
+| `water_quality.py` / `config.py` | Cálculo del ICA sin oxígeno (`pH`, `temperature`, `turbidity`) con renormalización ante sensores ausentes y umbrales dinámicos por estanque. |
+| `ph_model/` y `ph_forecaster.py` | Generador de series sintéticas, entrenamiento reproducible (`LinearRegression`), artefacto versionado `ph_lr_v1.joblib`, interpolación de cruce de límites y envío throttled cada 60 s (o inmediato al iniciar riesgo). |
+| `virtual_device.py` y `templates/panel.html` | Simulador multi-dispositivo HTTP y panel web en puerto `5001` con 7 escenarios, control de ruido/intervalo, mantenimiento y visualización en tiempo real. |
+| `mock_backend.py` | Backend simulado del contrato v1 en puerto `8080` con validación HMAC y endpoints `/mock/*` para pruebas locales. |
 
 ---
 
-## 4. Cómo Levantar el Proyecto Localmente
+## 3. Ejecución
 
-### Prerrequisitos
-- Python 3.10 o superior instalado (`python --version`).
-- Docker y Docker Compose instalados y en ejecución.
-
-### Pasos de Configuración y Ejecución
-1. **Crear entorno virtual e instalar dependencias:**
-   ```bash
-   python -m venv venv
-   # En Windows:
-   .\venv\Scripts\activate
-   # En Linux / macOS:
-   source venv/bin/activate
-
-   pip install -r requirements.txt
-   ```
-
-2. **Configurar variables de entorno:**
-   ```bash
-   cp .env.example .env
-   # Modificar si se desea apuntar a un broker o API externa
-   ```
-
-3. **Levantar Mosquitto y Redis con Docker Compose:**
-   ```bash
-   docker compose up -d
-   ```
-
-4. **Ejecutar el procesador Edge:**
-   ```bash
-   python edge_processor.py
-   ```
-
-5. **(Opcional) Ejecutar simulador de sensores Arduino:**
-   ```bash
-   python arduino.py
-   ```
+Ver guía completa de Docker Compose, pruebas multi-granja, métricas y `pytest` en [README.md](README.md).
