@@ -149,6 +149,17 @@
     </div>
   </header>
 
+  <section class="card" id="pairing-card" style="margin:16px 16px 0;">
+    <h2>Vincular con tu granja Verifish</h2>
+    <div class="sub" id="pair-status">Verificando...</div>
+    <div class="row" style="margin-top:10px;">
+      <input id="pair-code" type="text" placeholder="Pega aquí el código de vinculación (15:xxxxxxxx-xxxx...)" style="flex:1;min-width:260px;" autocomplete="off" />
+      <button onclick="pairNow()">Vincular</button>
+      <button onclick="unpairNow()">Desvincular</button>
+    </div>
+    <div class="sub" id="pair-msg" style="margin-top:6px;"></div>
+  </section>
+
   <main>
     <section class="card">
       <h2>Dispositivo y Sensores</h2>
@@ -467,6 +478,49 @@
       await fetchState(true);
     }
 
+    async function refreshPairing() {
+      try {
+        const r = await fetch("/api/pairing");
+        const d = await r.json();
+        const el = document.getElementById("pair-status");
+        if (d.paired) {
+          const where = d.mode === "mock" ? "backend simulado (modo prueba)" : "Verifish en la nube";
+          el.textContent = `Conectado a la granja ${d.farmId} · ${where}`;
+        } else {
+          el.textContent = "Sin vincular: pega el código de la web (Conectar Edge) y pulsa Vincular.";
+        }
+      } catch (e) {
+        document.getElementById("pair-status").textContent = "Edge no responde";
+      }
+    }
+
+    async function pairNow() {
+      const msg = document.getElementById("pair-msg");
+      const code = document.getElementById("pair-code").value;
+      msg.textContent = "Verificando con Verifish...";
+      const r = await fetch("/api/pairing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+      });
+      const d = await r.json();
+      if (r.ok) {
+        document.getElementById("pair-code").value = "";
+        msg.textContent = "Listo: el Edge ya está conectado a tu granja.";
+      } else {
+        msg.textContent = d.error || "No se pudo vincular.";
+      }
+      await refreshPairing();
+    }
+
+    async function unpairNow() {
+      await fetch("/api/pairing", { method: "DELETE" });
+      document.getElementById("pair-msg").textContent = "Edge desvinculado.";
+      await refreshPairing();
+    }
+
+    refreshPairing();
+    setInterval(refreshPairing, 5000);
     fetchState(true);
     setInterval(() => fetchState(false), 2000);
   </script>

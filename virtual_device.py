@@ -471,6 +471,30 @@ def create_panel_app(manager: VirtualDeviceManager | None = None) -> Flask:
         notify_mock = bool(data.get("notifyMock", False))
         return jsonify(mgr.trigger_maintenance(dev, notify_mock=notify_mock)), 200
 
+    @app.get("/api/pairing")
+    def api_pairing_get():
+        try:
+            r = requests.get(f"{mgr.edge_base_url}/pairing", timeout=3)
+            return jsonify(r.json()), r.status_code
+        except requests.RequestException as exc:
+            return jsonify({"paired": False, "error": f"Edge no responde: {str(exc)[:80]}"}), 502
+
+    @app.post("/api/pairing")
+    def api_pairing_set():
+        try:
+            r = requests.post(f"{mgr.edge_base_url}/pairing", json=request.get_json(silent=True) or {}, timeout=10)
+            return jsonify(r.json()), r.status_code
+        except requests.RequestException as exc:
+            return jsonify({"error": f"Edge no responde: {str(exc)[:80]}"}), 502
+
+    @app.delete("/api/pairing")
+    def api_pairing_delete():
+        try:
+            r = requests.delete(f"{mgr.edge_base_url}/pairing", timeout=3)
+            return jsonify(r.json()), r.status_code
+        except requests.RequestException as exc:
+            return jsonify({"error": f"Edge no responde: {str(exc)[:80]}"}), 502
+
     @app.post("/api/offline")
     def api_offline():
         data = request.get_json(silent=True) or {}

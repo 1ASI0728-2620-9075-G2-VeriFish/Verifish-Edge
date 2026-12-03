@@ -30,6 +30,8 @@ load_dotenv()
 REDIS_KEY_CONFIG = "edge:config"
 REDIS_KEY_EXECUTED_CMDS = "edge:executed_commands"
 REDIS_KEY_ACK_QUEUE = "edge:ack_queue"
+REDIS_KEY_PAIRING = "edge:pairing"
+DEFAULT_CLOUD_API = "https://yaku-backend-hjbmb2btfzece4c0.brazilsouth-01.azurewebsites.net"
 SUPPORTED_COMMANDS = frozenset({"PUMP1_ON", "PUMP1_OFF", "PUMP2_ON", "PUMP2_OFF"})
 
 
@@ -40,6 +42,21 @@ def _derive_base_url(api_url: str, explicit_base: str) -> str:
     if marker in api_url:
         return api_url.split(marker, 1)[0].rstrip("/")
     return api_url.rstrip("/")
+
+
+class PairingError(Exception):
+    """El código de vinculación no es válido o el backend lo rechazó."""
+
+
+def parse_pairing_code(code: str) -> tuple[str, str]:
+    """Convierte el código de vinculación `<idGranja>:<clave>` en (farm_id, farm_token)."""
+    raw = (code or "").strip().replace(" ", "")
+    if ":" not in raw:
+        raise PairingError("El código debe tener la forma 15:clave-de-la-granja (copia el de la web).")
+    farm_id, token = raw.split(":", 1)
+    if not farm_id.isdigit() or not token:
+        raise PairingError("El código no es válido: revisa que lo copiaste completo desde la web.")
+    return farm_id, token
 
 
 class EdgeRuntime:
@@ -106,8 +123,70 @@ class EdgeRuntime:
             "lastCareAt": None,
         }
 
+    # ------------------------------------------------------------------
+    # Vinculación con la granja (sin reiniciar)
+    # ------------------------------------------------------------------
+    def is_paired(self) -> bool:
+        return self.backend.is_paired()
+
+    def pairing_info(self) -> dict[str, Any]:
+        base = self.backend.api_base_url
+        return {
+            "paired": self.is_paired(),
+            "farmId": self.backend.farm_id or None,
+            "apiBaseUrl": base,
+            "mode": "mock" if "mock" in base else "cloud",
+        }
+
+    def restore_pairing(self) -> bool:
+        """Recupera la vinculación guardada en Redis (sobrevive a reinicios)."""
+        raw = self.redis.get(REDIS_KEY_PAIRING)
+        if not raw:
+            return False
+        try:
+            data = json.loads(raw)
+            self.backend.set_credentials(data["farmId"], data["farmToken"], data.get("apiBaseUrl"))
+            return True
+        except Exception as exc:
+            print(f"[PAIRING] No se pudo restaurar la vinculación guardada: {exc}")
+            return False
+
+    def pair(self, code: str, api_base_url: str | None = None) -> dict[str, Any]:
+        """Valida el código contra el backend y, si es correcto, cambia de granja en caliente."""
+        farm_id, token = parse_pairing_code(code)
+        base = (api_base_url or os.getenv("CLOUD_API_BASE_URL", DEFAULT_CLOUD_API)).strip().rstrip("/")
+        probe = BackendClient(
+            api_base_url=base,
+            api_ingest_url=f"{base}/api/v1/telemetry/manual-ingest",
+            farm_id=farm_id,
+            farm_token=token,
+        )
+        try:
+            resp = probe.get_config()
+        except requests.exceptions.RequestException as exc:
+            raise PairingError(f"No hay conexión con Verifish ({base}): {str(exc)[:80]}") from exc
+        if resp.status_code in (401, 403):
+            raise PairingError("Verifish rechazó el código. Cópialo de nuevo desde Conectar Edge en la web.")
+        if resp.status_code != 200:
+            raise PairingError(f"Verifish respondió HTTP {resp.status_code}. Intenta de nuevo en un momento.")
+
+        self.backend.set_credentials(farm_id, token, base)
+        self.redis.set(REDIS_KEY_PAIRING, json.dumps({"farmId": farm_id, "farmToken": token, "apiBaseUrl": base}))
+        self.redis.delete(REDIS_KEY_CONFIG)
+        with self._lock:
+            self.auth_paused = False
+            self.auth_error = None
+        self.poll_config_once()
+        return self.pairing_info()
+
+    def unpair(self) -> dict[str, Any]:
+        self.redis.delete(REDIS_KEY_PAIRING)
+        self.redis.delete(REDIS_KEY_CONFIG)
+        self.backend.set_credentials("", "")
+        return self.pairing_info()
+
     def poll_config_once(self) -> bool:
-        if self.simulated_offline:
+        if self.simulated_offline or not self.is_paired():
             return False
         try:
             resp = self.backend.get_config()
@@ -151,7 +230,7 @@ class EdgeRuntime:
     # Órdenes desde backend y ACK
     # ------------------------------------------------------------------
     def poll_commands_once(self) -> int:
-        if self.simulated_offline:
+        if self.simulated_offline or not self.is_paired():
             return 0
         added = 0
         try:
@@ -391,6 +470,8 @@ class EdgeRuntime:
         """Procesa un elemento de la cola Redis. Devuelve (estado, segundos_sleep)."""
         if self.simulated_offline:
             return "offline", 1.0
+        if not self.is_paired():
+            return "offline", 2.0
 
         self.flush_ack_queue_once()
 
@@ -549,6 +630,23 @@ def create_app(runtime: EdgeRuntime) -> Flask:
     def get_status():
         return jsonify(runtime.get_status_snapshot()), 200
 
+    @app.get("/pairing")
+    def get_pairing():
+        return jsonify(runtime.pairing_info()), 200
+
+    @app.post("/pairing")
+    def post_pairing():
+        data = request.get_json(silent=True) or {}
+        try:
+            info = runtime.pair(str(data.get("code", "")), data.get("apiBaseUrl"))
+            return jsonify(info), 200
+        except PairingError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.delete("/pairing")
+    def delete_pairing():
+        return jsonify(runtime.unpair()), 200
+
     @app.post("/debug/offline")
     def set_offline():
         payload = request.get_json(silent=True) or {}
@@ -574,12 +672,11 @@ def main() -> None:
     poll_config_interval = float(os.getenv("POLL_CONFIG_INTERVAL", "15"))
     poll_commands_interval = float(os.getenv("POLL_COMMANDS_INTERVAL", "5"))
 
-    if not farm_id or not farm_token:
-        print("Faltan FARM_ID y/o FARM_TOKEN en el .env. Son obligatorios para firmar la telemetría.")
-        sys.exit(1)
-    if not farm_id.isdigit():
+    if farm_id and not farm_id.isdigit():
         print("FARM_ID debe ser numérico (el backend lo recibe como Long en X-Farm-Id).")
         sys.exit(1)
+    if not farm_id or not farm_token:
+        print("[PAIRING] Sin FARM_ID/FARM_TOKEN: el Edge espera el código de vinculación en el panel (puerto 5001).")
 
     try:
         redis_client = redis.Redis(host=redis_host, port=redis_port, decode_responses=True)
@@ -614,6 +711,8 @@ def main() -> None:
         mqtt_publisher=mqtt_client,
         forecaster=forecaster,
     )
+    if runtime.restore_pairing():
+        print(f"[PAIRING] Vinculación restaurada: granja {backend_client.farm_id}")
 
     def on_connect(client, userdata, flags, rc):
         if rc == 0:
