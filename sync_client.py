@@ -91,6 +91,18 @@ class BackendClient:
         self.timeout = timeout
         self._http = session or requests
 
+    def is_paired(self) -> bool:
+        """True si hay granja y clave para firmar las peticiones."""
+        return bool(self.farm_id) and bool(self.farm_token)
+
+    def set_credentials(self, farm_id: str, farm_token: str, api_base_url: str | None = None) -> None:
+        """Cambia la granja vinculada en caliente (sin reiniciar el Edge)."""
+        self.farm_id = str(farm_id).strip()
+        self.farm_token = str(farm_token).strip()
+        if api_base_url:
+            self.api_base_url = api_base_url.rstrip("/")
+            self.api_ingest_url = f"{self.api_base_url}/api/v1/telemetry/manual-ingest"
+
     def _post_json(self, url: str, payload: dict[str, Any]) -> requests.Response:
         body = json.dumps(payload, separators=(",", ":"))
         headers = {
